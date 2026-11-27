@@ -18,6 +18,7 @@
             --sidebar-active-text: light-dark(#111, #fff);
             --bg-placeholder: light-dark(#fafafa, #1e1e1e);
             --accent: #e57000;
+            --sidebar-width: 20rem; /* Начальная ширина панели */
         }
 
         body {
@@ -29,7 +30,8 @@
             color: var(--text-main);
             display: grid;
             grid-template-rows: auto 1fr;
-            grid-template-columns: 20rem 1fr;
+            /* 3 колонки: боковая панель | разделитель | основной контент */
+            grid-template-columns: var(--sidebar-width) 0px 1fr;
         }
 
         header {
@@ -43,9 +45,47 @@
 
         aside {
             overflow-y: auto;
+            overflow-x: hidden;
             user-select: none;
             background: var(--sidebar-bg);
             border-right: 1px solid var(--border);
+            min-width: 0;
+        }
+
+        /* Полоса изменения ширины */
+        #sidebar-resizer {
+            width: 8px;
+            margin-left: -4px;
+            z-index: 10;
+            cursor: col-resize;
+            user-select: none;
+            position: relative;
+        }
+
+        #sidebar-resizer::after {
+            content: "";
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 3px;
+            width: 3px;
+            background: transparent;
+            transition: background-color 0.15s;
+        }
+
+        #sidebar-resizer:hover::after,
+        #sidebar-resizer.active::after {
+            background: var(--accent);
+        }
+
+        /* Блокируем выделение и перехват событий фреймом во время ресайза */
+        body.is-resizing {
+            cursor: col-resize;
+            user-select: none;
+        }
+
+        body.is-resizing iframe {
+            pointer-events: none;
         }
 
         summary, .vm-item {
@@ -67,11 +107,11 @@
         summary { list-style: none; }
         summary::-webkit-details-marker { display: none; }
 
-        summary::before { content: "▼"; width: 1rem; font-size: 0.8rem; transition: transform 0.15s; }
+        summary::before { content: "▼"; width: 1rem; font-size: 0.8rem; transition: transform 0.15s; flex-shrink: 0; }
         details:not([open]) > summary::before { transform: rotate(-90deg); }
 
-        summary::after { content: "🗄️"; order: -1; }
-        .vm-item::before { content: "🖥️"; }
+        summary::after { content: "🗄️"; order: -1; flex-shrink: 0; }
+        .vm-item::before { content: "🖥️"; flex-shrink: 0; }
         summary::after, .vm-item::before { font-size: 1.1rem; opacity: 0.45; filter: grayscale(100%) brightness(65%) contrast(130%); }
 
         details.node-active > summary, .vm-item.online {
@@ -176,6 +216,7 @@
     <header>Панель управления виртуальными машинами QEMU/KVM</header>
 
     <aside id="pve-tree"></aside>
+    <div id="sidebar-resizer" title="Потяните, чтобы изменить ширину панели"></div>
 
     <main id="content">
         <div class="placeholder">
@@ -205,8 +246,53 @@
             resolveHost: host => ['127.0.0.1', 'localhost'].includes(host) ? location.hostname : host,
 
             async init() {
+                this.initResizer();
                 this.initContextMenu();
                 await this.refreshNodes();
+            },
+
+            initResizer() {
+                const resizer = document.getElementById('sidebar-resizer');
+                const minWidth = 180; // Минимальная ширина в px
+                const getMaxWidth = () => Math.max(300, window.innerWidth * 0.3); // Не больше 30% экрана
+
+                // Восстановление сохранённой ширины
+                const savedWidth = localStorage.getItem('utk-sidebar-width');
+                if (savedWidth) {
+                    const clamped = Math.min(Math.max(Number(savedWidth), minWidth), getMaxWidth());
+                    document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+                }
+
+                let isResizing = false;
+
+                resizer.addEventListener('mousedown', (e) => {
+                    if (e.button !== 0) return; // Только левая кнопка мыши
+                    isResizing = true;
+                    resizer.classList.add('active');
+                    document.body.classList.add('is-resizing');
+                });
+
+                document.addEventListener('mousemove', (e) => {
+                    if (!isResizing) return;
+                    const newWidth = Math.min(Math.max(e.clientX, minWidth), getMaxWidth());
+                    document.documentElement.style.setProperty('--sidebar-width', `${newWidth}px`);
+                });
+
+                document.addEventListener('mouseup', () => {
+                    if (!isResizing) return;
+                    isResizing = false;
+                    resizer.classList.remove('active');
+                    document.body.classList.remove('is-resizing');
+
+                    const currentWidth = document.getElementById('pve-tree').offsetWidth;
+                    localStorage.setItem('utk-sidebar-width', currentWidth);
+                });
+
+                // Двойной клик по границе сбрасывает ширину к стандартным 20rem
+                resizer.addEventListener('dblclick', () => {
+                    document.documentElement.style.removeProperty('--sidebar-width');
+                    localStorage.removeItem('utk-sidebar-width');
+                });
             },
 
             initContextMenu() {
