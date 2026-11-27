@@ -416,6 +416,12 @@
 
                             document.getElementById('content').classList.add('has-vm');
                             const params = new URLSearchParams({ vm: vm.name });
+                            
+                            // Пробрасываем ?stretch=1 из адресной строки панели в iframe консоли
+                            if (new URLSearchParams(window.location.search).get('stretch') === '1') {
+                                params.set('stretch', '1');
+                            }
+
                             document.getElementById('vnc-frame').src = `http://${this.resolveHost(node.host)}:${node.consolePort}/?${params}`;
                         });
 
