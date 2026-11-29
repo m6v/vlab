@@ -58,13 +58,13 @@
             gap: 0.65rem;
         }
 
-        #sidebar-toggle {
+        .header-btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
             width: 2rem;
             height: 2rem;
-            padding: 0 0 3px 0; /* Оптически приподнимает символ ◧ по центру текста */
+            padding: 0 0 3px 0;
             font-size: 1.35rem;
             line-height: 1;
             border: 1px solid transparent;
@@ -76,16 +76,21 @@
             transition: background-color 0.15s, border-color 0.15s, color 0.15s;
         }
 
-        #sidebar-toggle:hover {
+        .header-btn:hover {
             background: var(--sidebar-hover);
             border-color: var(--border);
         }
 
-        #sidebar-toggle:active {
+        .header-btn:active {
             background: var(--sidebar-active);
         }
 
-        body.sidebar-collapsed #sidebar-toggle {
+        #stretch-toggle {
+            margin-left: auto;
+        }
+
+        body.sidebar-collapsed #sidebar-toggle,
+        body.stretch-active #stretch-toggle {
             color: var(--accent);
         }
 
@@ -258,8 +263,9 @@
 </head>
 <body>
     <header>
-        <button id="sidebar-toggle" type="button" title="Скрыть или показать боковую панель" aria-label="Переключить боковую панель">◧</button>
+        <button id="sidebar-toggle" class="header-btn" type="button" title="Скрыть или показать боковую панель" aria-label="Переключить боковую панель">◧</button>
         <span>Панель управления виртуальными машинами QEMU/KVM</span>
+        <button id="stretch-toggle" class="header-btn" type="button" title="Растянуть экран ВМ на всю площадь" aria-label="Переключить растяжение экрана">⛶</button>
     </header>
 
     <aside id="pve-tree"></aside>
@@ -294,6 +300,7 @@
 
             async init() {
                 this.initSidebarToggle();
+                this.initStretchToggle();
                 this.initResizer();
                 this.initContextMenu();
                 await this.refreshNodes();
@@ -308,6 +315,31 @@
                 btn.addEventListener('click', () => {
                     const collapsed = document.body.classList.toggle('sidebar-collapsed');
                     localStorage.setItem('utk-sidebar-collapsed', collapsed ? '1' : '0');
+                });
+            },
+
+            initStretchToggle() {
+                const btn = document.getElementById('stretch-toggle');
+                const frame = document.getElementById('vnc-frame');
+                const urlStretch = new URLSearchParams(window.location.search).get('stretch');
+
+                const applyStretch = (enabled) => {
+                    this.isStretch = enabled;
+                    document.body.classList.toggle('stretch-active', enabled);
+                    frame.contentWindow?.postMessage({ type: 'set-stretch', enabled }, '*');
+                };
+
+                // Приоритет у ?stretch=1/0 из URL, иначе берём из localStorage
+                const initial = urlStretch !== null
+                    ? urlStretch === '1'
+                    : localStorage.getItem('utk-stretch') === '1';
+
+                applyStretch(initial);
+
+                btn.addEventListener('click', () => {
+                    const next = !this.isStretch;
+                    localStorage.setItem('utk-stretch', next ? '1' : '0');
+                    applyStretch(next);
                 });
             },
 
@@ -474,7 +506,7 @@
 
                             document.getElementById('content').classList.add('has-vm');
                             const params = new URLSearchParams({ vm: vm.name });
-                            if (new URLSearchParams(window.location.search).get('stretch') === '1') {
+                            if (this.isStretch) {
                                 params.set('stretch', '1');
                             }
                             document.getElementById('vnc-frame').src = `http://${this.resolveHost(node.host)}:${node.consolePort}/?${params}`;
