@@ -18,7 +18,7 @@
             --sidebar-active-text: light-dark(#111, #fff);
             --bg-placeholder: light-dark(#fafafa, #1e1e1e);
             --accent: #e57000;
-            --sidebar-width: 20rem; /* Начальная ширина панели */
+            --sidebar-width: 20rem;
         }
 
         body {
@@ -30,17 +30,63 @@
             color: var(--text-main);
             display: grid;
             grid-template-rows: auto 1fr;
-            /* 3 колонки: боковая панель | разделитель | основной контент */
             grid-template-columns: var(--sidebar-width) 0px 1fr;
+        }
+
+        body.sidebar-collapsed {
+            grid-template-columns: 0px 0px 1fr;
+        }
+
+        body.sidebar-collapsed aside {
+            visibility: hidden;
+            border-right: none;
+        }
+
+        body.sidebar-collapsed #sidebar-resizer {
+            pointer-events: none;
         }
 
         header {
             grid-column: 1 / -1;
-            padding: 0.5rem 1rem;
+            padding: 0.45rem 0.75rem;
             font-size: 1.25rem;
             font-weight: bold;
             border-bottom: 3px solid var(--accent);
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+            display: flex;
+            align-items: center;
+            gap: 0.65rem;
+        }
+
+        #sidebar-toggle {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 2rem;
+            height: 2rem;
+            padding: 0 0 3px 0; /* Оптически приподнимает символ ◧ по центру текста */
+            font-size: 1.35rem;
+            line-height: 1;
+            border: 1px solid transparent;
+            border-radius: 4px;
+            background: transparent;
+            color: var(--text-main);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+        }
+
+        #sidebar-toggle:hover {
+            background: var(--sidebar-hover);
+            border-color: var(--border);
+        }
+
+        #sidebar-toggle:active {
+            background: var(--sidebar-active);
+        }
+
+        body.sidebar-collapsed #sidebar-toggle {
+            color: var(--accent);
         }
 
         aside {
@@ -52,7 +98,6 @@
             min-width: 0;
         }
 
-        /* Полоса изменения ширины */
         #sidebar-resizer {
             width: 8px;
             margin-left: -4px;
@@ -78,7 +123,6 @@
             background: var(--accent);
         }
 
-        /* Блокируем выделение и перехват событий фреймом во время ресайза */
         body.is-resizing {
             cursor: col-resize;
             user-select: none;
@@ -213,7 +257,10 @@
     </style>
 </head>
 <body>
-    <header>Панель управления виртуальными машинами QEMU/KVM</header>
+    <header>
+        <button id="sidebar-toggle" type="button" title="Скрыть или показать боковую панель" aria-label="Переключить боковую панель">◧</button>
+        <span>Панель управления виртуальными машинами QEMU/KVM</span>
+    </header>
 
     <aside id="pve-tree"></aside>
     <div id="sidebar-resizer" title="Потяните, чтобы изменить ширину панели"></div>
@@ -246,17 +293,29 @@
             resolveHost: host => ['127.0.0.1', 'localhost'].includes(host) ? location.hostname : host,
 
             async init() {
+                this.initSidebarToggle();
                 this.initResizer();
                 this.initContextMenu();
                 await this.refreshNodes();
             },
 
+            initSidebarToggle() {
+                const btn = document.getElementById('sidebar-toggle');
+                if (localStorage.getItem('utk-sidebar-collapsed') === '1') {
+                    document.body.classList.add('sidebar-collapsed');
+                }
+
+                btn.addEventListener('click', () => {
+                    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+                    localStorage.setItem('utk-sidebar-collapsed', collapsed ? '1' : '0');
+                });
+            },
+
             initResizer() {
                 const resizer = document.getElementById('sidebar-resizer');
-                const minWidth = 180; // Минимальная ширина в px
-                const getMaxWidth = () => Math.max(300, window.innerWidth * 0.3); // Не больше 30% экрана
+                const minWidth = 180;
+                const getMaxWidth = () => Math.max(minWidth, window.innerWidth * 0.3);
 
-                // Восстановление сохранённой ширины
                 const savedWidth = localStorage.getItem('utk-sidebar-width');
                 if (savedWidth) {
                     const clamped = Math.min(Math.max(Number(savedWidth), minWidth), getMaxWidth());
@@ -266,7 +325,7 @@
                 let isResizing = false;
 
                 resizer.addEventListener('mousedown', (e) => {
-                    if (e.button !== 0) return; // Только левая кнопка мыши
+                    if (e.button !== 0) return;
                     isResizing = true;
                     resizer.classList.add('active');
                     document.body.classList.add('is-resizing');
@@ -288,7 +347,6 @@
                     localStorage.setItem('utk-sidebar-width', currentWidth);
                 });
 
-                // Двойной клик по границе сбрасывает ширину к стандартным 20rem
                 resizer.addEventListener('dblclick', () => {
                     document.documentElement.style.removeProperty('--sidebar-width');
                     localStorage.removeItem('utk-sidebar-width');
@@ -416,12 +474,9 @@
 
                             document.getElementById('content').classList.add('has-vm');
                             const params = new URLSearchParams({ vm: vm.name });
-                            
-                            // Пробрасываем ?stretch=1 из адресной строки панели в iframe консоли
                             if (new URLSearchParams(window.location.search).get('stretch') === '1') {
                                 params.set('stretch', '1');
                             }
-
                             document.getElementById('vnc-frame').src = `http://${this.resolveHost(node.host)}:${node.consolePort}/?${params}`;
                         });
 
