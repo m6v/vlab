@@ -18,6 +18,7 @@
             --sidebar-active-text: light-dark(#111, #fff);
             --bg-placeholder: light-dark(#fafafa, #1e1e1e);
             --accent: #e57000;
+            --sidebar-width: 20rem;
         }
 
         body {
@@ -29,23 +30,111 @@
             color: var(--text-main);
             display: grid;
             grid-template-rows: auto 1fr;
-            grid-template-columns: 20rem 1fr;
+            grid-template-columns: var(--sidebar-width) 0px 1fr;
+        }
+
+        body.sidebar-collapsed {
+            grid-template-columns: 0px 0px 1fr;
+        }
+
+        body.sidebar-collapsed aside {
+            visibility: hidden;
+            border-right: none;
+        }
+
+        body.sidebar-collapsed #sidebar-resizer {
+            pointer-events: none;
         }
 
         header {
             grid-column: 1 / -1;
-            padding: 0.5rem 1rem;
+            padding: 0.45rem 0.75rem;
             font-size: 1.25rem;
             font-weight: bold;
             border-bottom: 3px solid var(--accent);
             box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+            display: flex;
+            align-items: center;
+            gap: 0.65rem;
+        }
+
+        .header-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 2rem;
+            height: 2rem;
+            padding: 0 0 3px 0;
+            font-size: 1.35rem;
+            line-height: 1;
+            border: 1px solid transparent;
+            border-radius: 4px;
+            background: transparent;
+            color: var(--text-main);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+        }
+
+        .header-btn:hover {
+            background: var(--sidebar-hover);
+            border-color: var(--border);
+        }
+
+        .header-btn:active {
+            background: var(--sidebar-active);
+        }
+
+        #stretch-toggle {
+            margin-left: auto;
+        }
+
+        body.sidebar-collapsed #sidebar-toggle,
+        body.stretch-active #stretch-toggle {
+            color: var(--accent);
         }
 
         aside {
             overflow-y: auto;
+            overflow-x: hidden;
             user-select: none;
             background: var(--sidebar-bg);
             border-right: 1px solid var(--border);
+            min-width: 0;
+        }
+
+        #sidebar-resizer {
+            width: 8px;
+            margin-left: -4px;
+            z-index: 10;
+            cursor: col-resize;
+            user-select: none;
+            position: relative;
+        }
+
+        #sidebar-resizer::after {
+            content: "";
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 3px;
+            width: 3px;
+            background: transparent;
+            transition: background-color 0.15s;
+        }
+
+        #sidebar-resizer:hover::after,
+        #sidebar-resizer.active::after {
+            background: var(--accent);
+        }
+
+        body.is-resizing {
+            cursor: col-resize;
+            user-select: none;
+        }
+
+        body.is-resizing iframe {
+            pointer-events: none;
         }
 
         summary, .vm-item {
@@ -67,11 +156,11 @@
         summary { list-style: none; }
         summary::-webkit-details-marker { display: none; }
 
-        summary::before { content: "▼"; width: 1rem; font-size: 0.8rem; transition: transform 0.15s; }
+        summary::before { content: "▼"; width: 1rem; font-size: 0.8rem; transition: transform 0.15s; flex-shrink: 0; }
         details:not([open]) > summary::before { transform: rotate(-90deg); }
 
-        summary::after { content: "🗄️"; order: -1; }
-        .vm-item::before { content: "🖥️"; }
+        summary::after { content: "🗄️"; order: -1; flex-shrink: 0; }
+        .vm-item::before { content: "🖥️"; flex-shrink: 0; }
         summary::after, .vm-item::before { font-size: 1.1rem; opacity: 0.45; filter: grayscale(100%) brightness(65%) contrast(130%); }
 
         details.node-active > summary, .vm-item.online {
@@ -173,9 +262,14 @@
     </style>
 </head>
 <body>
-    <header>Панель управления виртуальными машинами QEMU/KVM</header>
+    <header>
+        <button id="sidebar-toggle" class="header-btn" type="button" title="Скрыть или показать боковую панель" aria-label="Переключить боковую панель">◧</button>
+        <span>Панель управления виртуальными машинами QEMU/KVM</span>
+        <button id="stretch-toggle" class="header-btn" type="button" title="Растянуть экран ВМ на всю площадь" aria-label="Переключить растяжение экрана">⛶</button>
+    </header>
 
     <aside id="pve-tree"></aside>
+    <div id="sidebar-resizer" title="Потяните, чтобы изменить ширину панели"></div>
 
     <main id="content">
         <div class="placeholder">
@@ -205,8 +299,90 @@
             resolveHost: host => ['127.0.0.1', 'localhost'].includes(host) ? location.hostname : host,
 
             async init() {
+                this.initSidebarToggle();
+                this.initStretchToggle();
+                this.initResizer();
                 this.initContextMenu();
                 await this.refreshNodes();
+            },
+
+            initSidebarToggle() {
+                const btn = document.getElementById('sidebar-toggle');
+                if (localStorage.getItem('utk-sidebar-collapsed') === '1') {
+                    document.body.classList.add('sidebar-collapsed');
+                }
+
+                btn.addEventListener('click', () => {
+                    const collapsed = document.body.classList.toggle('sidebar-collapsed');
+                    localStorage.setItem('utk-sidebar-collapsed', collapsed ? '1' : '0');
+                });
+            },
+
+            initStretchToggle() {
+                const btn = document.getElementById('stretch-toggle');
+                const frame = document.getElementById('vnc-frame');
+                const urlStretch = new URLSearchParams(window.location.search).get('stretch');
+
+                const applyStretch = (enabled) => {
+                    this.isStretch = enabled;
+                    document.body.classList.toggle('stretch-active', enabled);
+                    frame.contentWindow?.postMessage({ type: 'set-stretch', enabled }, '*');
+                };
+
+                // Приоритет у ?stretch=1/0 из URL, иначе берём из localStorage
+                const initial = urlStretch !== null
+                    ? urlStretch === '1'
+                    : localStorage.getItem('utk-stretch') === '1';
+
+                applyStretch(initial);
+
+                btn.addEventListener('click', () => {
+                    const next = !this.isStretch;
+                    localStorage.setItem('utk-stretch', next ? '1' : '0');
+                    applyStretch(next);
+                });
+            },
+
+            initResizer() {
+                const resizer = document.getElementById('sidebar-resizer');
+                const minWidth = 180;
+                const getMaxWidth = () => Math.max(minWidth, window.innerWidth * 0.3);
+
+                const savedWidth = localStorage.getItem('utk-sidebar-width');
+                if (savedWidth) {
+                    const clamped = Math.min(Math.max(Number(savedWidth), minWidth), getMaxWidth());
+                    document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+                }
+
+                let isResizing = false;
+
+                resizer.addEventListener('mousedown', (e) => {
+                    if (e.button !== 0) return;
+                    isResizing = true;
+                    resizer.classList.add('active');
+                    document.body.classList.add('is-resizing');
+                });
+
+                document.addEventListener('mousemove', (e) => {
+                    if (!isResizing) return;
+                    const newWidth = Math.min(Math.max(e.clientX, minWidth), getMaxWidth());
+                    document.documentElement.style.setProperty('--sidebar-width', `${newWidth}px`);
+                });
+
+                document.addEventListener('mouseup', () => {
+                    if (!isResizing) return;
+                    isResizing = false;
+                    resizer.classList.remove('active');
+                    document.body.classList.remove('is-resizing');
+
+                    const currentWidth = document.getElementById('pve-tree').offsetWidth;
+                    localStorage.setItem('utk-sidebar-width', currentWidth);
+                });
+
+                resizer.addEventListener('dblclick', () => {
+                    document.documentElement.style.removeProperty('--sidebar-width');
+                    localStorage.removeItem('utk-sidebar-width');
+                });
             },
 
             initContextMenu() {
@@ -330,6 +506,9 @@
 
                             document.getElementById('content').classList.add('has-vm');
                             const params = new URLSearchParams({ vm: vm.name });
+                            if (this.isStretch) {
+                                params.set('stretch', '1');
+                            }
                             document.getElementById('vnc-frame').src = `http://${this.resolveHost(node.host)}:${node.consolePort}/?${params}`;
                         });
 

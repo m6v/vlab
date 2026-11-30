@@ -12,6 +12,12 @@
             height: 100%;
         }
 
+        body.stretch #noVNC_container > div,
+        body.stretch #noVNC_container canvas {
+            width: 100% !important;
+            height: 100% !important;
+        }
+
         #offline-ui {
             display: none;
             position: fixed;
@@ -87,8 +93,19 @@
             rfb: null,
             pollTimer: null,
             isConnecting: false,
+            pointerFixInstalled: false,
 
             init() {
+                if (new URLSearchParams(window.location.search).get('stretch') === '1') {
+                    this.setStretch(true);
+                }
+
+                window.addEventListener('message', (e) => {
+                    if (e.data?.type === 'set-stretch') {
+                        this.setStretch(Boolean(e.data.enabled));
+                    }
+                });
+
                 this.ui = document.getElementById('offline-ui');
                 this.btn = document.getElementById('start_button');
                 this.btnText = this.btn.querySelector('span');
@@ -102,6 +119,97 @@
                 window.addEventListener('pagehide', () => this.disconnect());
 
                 this.checkStatus();
+            },
+
+            setStretch(enabled) {
+                document.body.classList.toggle('stretch', enabled);
+                if (enabled && !this.pointerFixInstalled) {
+                    this.installPointerFix();
+                    this.pointerFixInstalled = true;
+                }
+            },
+
+            installPointerFix() {
+                const container = document.getElementById('noVNC_container');
+
+                const remapCoords = (e) => {
+                    const canvas = container.querySelector('canvas');
+                    if (!canvas || !canvas.width || !canvas.height) return null;
+
+                    const rect = canvas.getBoundingClientRect();
+                    if (!rect.width || !rect.height) return null;
+
+                    const uniformScale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+                    const expectedWidth = canvas.width * uniformScale;
+                    const expectedHeight = canvas.height * uniformScale;
+
+                    const relX = (e.clientX - rect.left) / rect.width;
+                    const relY = (e.clientY - rect.top) / rect.height;
+
+                    return {
+                        clientX: rect.left + relX * expectedWidth,
+                        clientY: rect.top + relY * expectedHeight
+                    };
+                };
+
+                const handleMouse = (e) => {
+                    if (!e.isTrusted || !document.body.classList.contains('stretch')) return;
+                    const coords = remapCoords(e);
+                    if (!coords) return;
+
+                    const patched = new MouseEvent(e.type, {
+                        bubbles: true,
+                        cancelable: true,
+                        view: window,
+                        detail: e.detail,
+                        screenX: e.screenX,
+                        screenY: e.screenY,
+                        clientX: coords.clientX,
+                        clientY: coords.clientY,
+                        ctrlKey: e.ctrlKey,
+                        altKey: e.altKey,
+                        shiftKey: e.shiftKey,
+                        metaKey: e.metaKey,
+                        button: e.button,
+                        buttons: e.buttons,
+                        relatedTarget: e.relatedTarget
+                    });
+
+                    e.stopImmediatePropagation();
+                    e.target.dispatchEvent(patched);
+                };
+
+                const handleWheel = (e) => {
+                    if (!e.isTrusted || !document.body.classList.contains('stretch')) return;
+                    const coords = remapCoords(e);
+                    if (!coords) return;
+
+                    const patched = new WheelEvent('wheel', {
+                        bubbles: true,
+                        cancelable: true,
+                        view: window,
+                        clientX: coords.clientX,
+                        clientY: coords.clientY,
+                        deltaX: e.deltaX,
+                        deltaY: e.deltaY,
+                        deltaZ: e.deltaZ,
+                        deltaMode: e.deltaMode,
+                        ctrlKey: e.ctrlKey,
+                        altKey: e.altKey,
+                        shiftKey: e.shiftKey,
+                        metaKey: e.metaKey
+                    });
+
+                    e.stopImmediatePropagation();
+                    if (!e.target.dispatchEvent(patched)) {
+                        e.preventDefault();
+                    }
+                };
+
+                ['mousedown', 'mouseup', 'mousemove'].forEach(type => {
+                    container.addEventListener(type, handleMouse, true);
+                });
+                container.addEventListener('wheel', handleWheel, { capture: true, passive: false });
             },
 
             setOfflineState(isLaunching = false) {
@@ -172,7 +280,6 @@
                     this.checkStatus(1500);
                 });
             },
-
             async runVM() {
                 if (this.btn.disabled) return;
                 this.setOfflineState(true);

@@ -23,6 +23,13 @@ if [ "$(whoami)" != "$SEAT_USER" ]; then
 fi
 
 ACTION="$1"
+# Синонимы команд
+[ "$ACTION" = "ps" ] && ACTION="list"
+[ "$ACTION" = "start" ] && ACTION="run"
+[ "$ACTION" = "pause" ] && ACTION="stop"
+[ "$ACTION" = "resume" ] && ACTION="cont"
+[ "$ACTION" = "reset" ] && ACTION="system_reset"
+[ "$ACTION" = "powerdown" ] && ACTION="system_powerdown"
 
 # Вывод общей справки или справки по команде, указанной в $2
 if [ "$ACTION" = "help" ]; then
@@ -31,15 +38,22 @@ if [ "$ACTION" = "help" ]; then
 fi
 
 # Вывод имен запущенных виртуальных машин
-if [ "$ACTION" = "list" ] || [ "$ACTION" = "ps" ]; then
-    # Поиск PID процессов и объединение их через запятую для утилиты ps
-    PIDS=$(pgrep -f "qemu-system-x86_64.*-name" | paste -sd ',' -)
-    if [ -n "$PIDS" ]; then
-        # Извлечение и склеивание имен виртуальных машин в одну строку через пробел
-        ps -p "$PIDS" -o args= | grep -Po '(?<=-name )[^\s\b]+' | paste -sd ' ' -
-        exit 0
-    fi
-    exit 1
+if [ "$ACTION" = "list" ]; then
+    {
+        echo "MACHINE STATE"
+        for file in "$CONFIG_DIR"/*.conf; do
+            [ -e "$file" ] || continue
+            vm_name=$(basename "$file" .conf)
+            safe_name=${vm_name//./\\.}
+
+            if pgrep -f "qemu-system.*-name[= ]+(guest=)?${safe_name}([ ,]|$)" >/dev/null; then
+                echo "$vm_name running"
+            else
+                echo "$vm_name stopped"
+            fi
+        done
+    } | column -t
+    exit 0
 fi
 
 # Проверка наличия по крайней мере еще одного аргумента (имени виртуальной машины)
@@ -74,34 +88,41 @@ VNC_DISPLAY=$(echo "$VM_PARMS" | grep -Po '(?<=-vnc)\s+[^:\s]*:\K[0-9]+' || echo
 VNC_PORT=$(( VNC_DISPLAY < 5900 ? 5900 + VNC_DISPLAY : VNC_DISPLAY ))
 VNC_ADDR="$VM_HOST:$VNC_PORT"
 
-# Поиск подстроки -spice и взятие всего до ближайшего дефиса в круглые скобки
-if [[ "$VM_PARMS" =~ -spice[[:space:]]+([^-]+) ]]; then
-    eval "declare $(echo "${BASH_REMATCH[1]}" | tr ',' ' ')"
+# Поиск подстроки -spice и определение адреса и порта SPICE
+if [[ "$VM_PARMS" =~ -spice[[:space:]]+([^[:space:]]+) ]]; then
+    IFS=',' read -ra spice_opts <<< "${BASH_REMATCH[1]}"
+    for opt in "${spice_opts[@]}"; do
+        [[ "$opt" == addr=* ]] && SPICE_ADDR_IP="${opt#*=}"
+        [[ "$opt" == port=* ]] && SPICE_PORT="${opt#*=}"
+    done
+    SPICE_ADDR="${SPICE_ADDR_IP}:${SPICE_PORT}"
 fi
-SPICE_ADDR="${addr}:${port}"
 
 # Определение управляющего сокета
-VM_MONITOR=$(echo $VM_PARMS | grep -oP -- '-monitor \K[^,]*')
+VM_MONITOR=$(printf '%s\n' "$VM_PARMS" | grep -oP -- '-monitor[= ]+\K[^,[:space:]]*')
 if [[ "$VM_MONITOR" =~ "unix:" ]]; then
     VM_SOCK_FILE=$(echo "$VM_MONITOR" | cut -d: -f2)
-    VM_SOCK_DIR=$(dirname $VM_SOCK_FILE)
+    VM_SOCK_DIR=$(dirname "$VM_SOCK_FILE")
     # Создание каталога для управляющего сокета
-    mkdir -p $VM_SOCK_DIR
-    chmod 700 $VM_SOCK_DIR
-    VM_SOCK=UNIX-CONNECT:$VM_SOCK_FILE
+    mkdir -p "$VM_SOCK_DIR"
+    chmod 700 "$VM_SOCK_DIR"
+    VM_SOCK=UNIX-CONNECT:"$VM_SOCK_FILE"
 elif [[ "$VM_MONITOR" =~ "tcp:" ]]; then
     VM_SOCK_PORT=$(echo "$VM_MONITOR" | cut -d: -f3)
-    VM_SOCK=TCP:$VM_HOST:$VM_SOCK_PORT
+    VM_SOCK=TCP:"$VM_HOST":"$VM_SOCK_PORT"
 else
     echo "Ошибка: Управляющий сокет для '${VM_NAME}' не найден." | tee /dev/stderr
     exit 1
 fi
 
 if [ "$ACTION" = "run" ]; then
-    # Запуск VM_NAME, если не запущена
     if ! pgrep -f "qemu-system-x86_64.*-name ${VM_NAME}\b" > /dev/null; then
+        # Запуск VM_NAME, если не запущена
         eval "qemu-system-x86_64 $(echo "$VM_PARMS" | paste -sd ' ' -)"
         sleep 1
+    else
+        # Возобновление работы VM_NAME, если запущена (на случай, если стоит на паузе)
+        echo "cont" | socat - "$VM_SOCK" | grep -Ev "^\(qemu\)|^QEMU"
     fi
 
     # Запуск десктопного клиента spice, если адрес spice задан и скрипт запущен пользователем
@@ -118,15 +139,11 @@ if [ "$ACTION" = "kill" ]; then
     exit $?
 fi
 
-# Синонимы команд
-[ "$ACTION" = "pause" ] && ACTION="stop"
-[ "$ACTION" = "resume" ] && ACTION="cont"
-[ "$ACTION" = "start" ] && ACTION="cont"
-[ "$ACTION" = "reset" ] && ACTION="system_reset"
-[ "$ACTION" = "powerdown" ] && ACTION="system_powerdown"
-
 # Основной блок выполнения действий
 case "$ACTION" in
+    edit)
+        "${EDITOR:-nano}" "$CONF_FILE"
+        ;;
     usb-attach)
         DISK_NAME="$2"
         # Если полный путь не задан, используем образ в пользовательском пуле
