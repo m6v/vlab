@@ -22,6 +22,9 @@ if [ "$(whoami)" != "$SEAT_USER" ]; then
     exec sudo -u "$USER" HOME="$HOME" USER="$USER" "$0" "$@"
 fi
 
+# Экспорт UID для подстановки в -pidfile
+export UID
+
 ACTION="$1"
 # Синонимы команд
 [ "$ACTION" = "ps" ] && ACTION="list"
@@ -31,7 +34,7 @@ ACTION="$1"
 [ "$ACTION" = "reset" ] && ACTION="system_reset"
 [ "$ACTION" = "powerdown" ] && ACTION="system_powerdown"
 
-# Вывод общей справки или справки по команде, указанной в $2
+# Вывод общей справки или справки о команде, указанной в $2
 if [ "$ACTION" = "help" ]; then
     printf "help ${2:-}\nquit\n" | qemu-system-x86_64 -display none -monitor stdio | grep -vE "^(QEMU |\(qemu\))"
     exit 0
@@ -47,9 +50,9 @@ if [ "$ACTION" = "list" ]; then
             safe_name=${vm_name//./\\.}
 
             if pgrep -f "qemu-system.*-name[= ]+(guest=)?${safe_name}([ ,]|$)" >/dev/null; then
-                echo "$vm_name running"
+                echo -e "$vm_name \033[32mrunning\033[0m"
             else
-                echo "$vm_name stopped"
+                echo -e "$vm_name \033[31mstopped\033[0m"
             fi
         done
     } | column -t
@@ -64,7 +67,7 @@ if [ -z "$2" ]; then
     exit 1
 fi
 
-# Последний аргумент всегда имя виртуальной машины с опциональным адресом, например, arm@192.168.1.1
+# Последний аргумент всегда имя виртуальной машины с опциональным адресом после символа @, например, arm@192.168.1.1
 TARGET="${@:$#}"
 export VM_NAME="${TARGET%%@*}"
 VM_HOST="${TARGET#*@}"
@@ -81,9 +84,9 @@ if [ ! -f "$CONF_FILE" ]; then
 fi
 
 # Подготовка аргументов для qemu-system на основе конфигурационного файла
-VM_PARMS=$(envsubst '$USER,$HOME,$VM_NAME' < "$CONF_FILE")
+VM_PARMS=$(envsubst '$USER,$UID,$HOME,$VM_NAME' < "$CONF_FILE")
 
-# Определение номера адреса VNC с учетом базы 5900 и номера дисплея
+# Определение адреса VNC по номеру дисплея относительно базы 5900
 VNC_DISPLAY=$(echo "$VM_PARMS" | grep -Po '(?<=-vnc)\s+[^:\s]*:\K[0-9]+' || echo 0)
 VNC_PORT=$(( VNC_DISPLAY < 5900 ? 5900 + VNC_DISPLAY : VNC_DISPLAY ))
 VNC_ADDR="$VM_HOST:$VNC_PORT"
@@ -117,7 +120,8 @@ fi
 
 if [ "$ACTION" = "run" ]; then
     if ! pgrep -f "qemu-system-x86_64.*-name ${VM_NAME}\b" > /dev/null; then
-        # Запуск VM_NAME, если не запущена
+        # Создание каталога для pid-файла и запуск VM_NAME, если не запущена
+        mkdir -p /run/user/$UID/qemu
         eval "qemu-system-x86_64 $(echo "$VM_PARMS" | paste -sd ' ' -)"
         sleep 1
     else
