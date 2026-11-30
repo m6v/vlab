@@ -83,6 +83,42 @@ EOF
 chmod 0644 /etc/qemu/bridge.conf
 ```
 
+## Автозапуск виртуальных машин
+Для автозапуска от обычного пользователя используют пользовательский юнит
+```
+cat << EOF > /etc/skel/.config/systemd/user/vm@.service
+[Unit]
+Description=QEMU Virtual Machine %i
+After=network.target
+
+[Service]
+Type=forking
+PIDFile=%t/qemu/%i.pid
+RuntimeDirectory=qemu
+RuntimeDirectoryPreserve=yes
+
+ExecStart=/usr/local/bin/vmctl start %i
+ExecStop=/usr/local/bin/vmctl quit %i
+
+TimeoutStopSec=90
+KillMode=mixed
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+```
+NB! Здесь %h — домашняя директория пользователя, %t — /run/user/<UID>.
+
+Команды управления в vmctl:
+для autorun ```systemctl --user enable "vm@${VM_NAME}.service"```
+для manual ```systemctl --user disable "vm@${VM_NAME}.service"```
+
+## Отслеживание ВМ
+Отслеживать запущенные ВМ можно по pid-файлам в /run/user/$UID/qemu/vm_name.pid, при условии, что параметр указан в конфиге
+
 # Структура каталогов
 ```
 /srv

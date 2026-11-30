@@ -21,6 +21,9 @@ deb:
 	@mkdir -p $(BUILD_PATH)/etc/skel
 	@cp -r Desktop $(BUILD_PATH)/etc/skel
 
+	@mkdir -p $(BUILD_PATH)/etc/skel/.config/systemd/user/
+	@cp vm@.service $(BUILD_PATH)/etc/skel/.config/systemd/user/
+
 	@mkdir -p $(BUILD_PATH)$(TARGET_PATH)
 	@cp -r config $(BUILD_PATH)$(TARGET_PATH)
 

@@ -1,0 +1,20 @@
+[Unit]
+Description=QEMU Virtual Machine %i
+After=network.target
+
+[Service]
+Type=forking
+PIDFile=%t/qemu/%i.pid
+RuntimeDirectory=qemu
+RuntimeDirectoryPreserve=yes
+
+ExecStart=/usr/local/bin/vmctl run %i
+ExecStop=/usr/local/bin/vmctl systen_powerdown %i
+
+TimeoutStopSec=90
+KillMode=mixed
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

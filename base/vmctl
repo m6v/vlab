@@ -137,16 +137,23 @@ if [ "$ACTION" = "run" ]; then
     exit 0
 fi
 
-if [ "$ACTION" = "kill" ]; then
-    # Принудительное завершение процесса, если quit не помогла
-    kill $(pgrep -f "qemu-system-x86_64.*-name ${VM_NAME}\b") 2>/dev/null
-    exit $?
-fi
-
 # Основной блок выполнения действий
 case "$ACTION" in
     edit)
         "${EDITOR:-nano}" "$CONF_FILE"
+        ;;
+    kill)
+        # Принудительное завершение процесса, если quit не помогла
+        kill $(pgrep -f "qemu-system-x86_64.*-name ${VM_NAME}\b") 2>/dev/null
+        exit $?
+        ;;
+    autorun)
+        # Включение автозапуска виртуальной машины
+        systemctl --user enable "vm@${VM_NAME}.service"
+        ;;
+    manual)
+        # Отключение автозапуска виртуальной машины
+        systemctl --user disable "vm@${VM_NAME}.service"
         ;;
     usb-attach)
         DISK_NAME="$2"

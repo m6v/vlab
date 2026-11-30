@@ -62,6 +62,9 @@ case "$1" in
 
         echo "Включение пользовательской службы создания снапшотов оверлейных дисков..."
         systemctl --global enable snapshoter.service >/dev/null
+
+        # echo "Обновление конфигурации пользовательских служб..."
+        # systemctl --user daemon-reload
         ;;
 
     abort-upgrade|abort-remove|abort-deconfigure)
