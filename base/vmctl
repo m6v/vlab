@@ -129,8 +129,8 @@ if [ "$ACTION" = "run" ]; then
         echo "cont" | socat - "$VM_SOCK" | grep -Ev "^\(qemu\)|^QEMU"
     fi
 
-    # Запуск десктопного клиента spice, если адрес spice задан и скрипт запущен пользователем
-    if [ "$SPICE_ADDR" != ":" ] && [ -n "$DISPLAY" ]; then
+    # Запуск десктопного клиента spice, если адрес spice задан и скрипт запущен не из службы
+    if [ "$SPICE_ADDR" != ":" ] && [ -z "$INVOCATION_ID" ]; then
         remote-viewer --hotkeys="release-cursor=shift+f12" "spice://$SPICE_ADDR" >/dev/null 2>&1 &
     fi
 
