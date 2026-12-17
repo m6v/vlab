@@ -4,8 +4,14 @@ set -e
 case "$1" in
     configure)
         echo "Настройка пакета..."
+
+        if [ -d /run/systemd/system ]; then
+            echo "Включение и применение настроек Kernel Samepage Merging..."
+            systemd-tmpfiles --create /usr/lib/tmpfiles.d/ksm.conf >/dev/null 2>&1 || true
+        fi
+
         if ! nmcli connection show br0 >/dev/null 2>&1; then
-            echo Создание моста br0...
+            echo "Создание моста br0..."
             nmcli connection add type bridge con-name br0 ifname br0 ipv4.method manual ipv4.addresses 10.10.0.254/24
         fi
 
@@ -64,7 +70,7 @@ case "$1" in
         if [ -d /etc/skel ]; then
             while IFS=: read -r user _ uid gid _ home _; do
                 if [ "$uid" -ge 1000 ] && [ "$user" != "nobody" ] && [ -d "$home" ]; then
-                    tar -C /etc/skel -cf - . | tar -C "$home" --skip-old-files --owner="$uid" --group="$gid" -xf -
+                    tar -C /etc/skel --owner="$uid" --group="$gid" -cf - . | tar -C "$home" --skip-old-files -xf -
                 fi
             done < /etc/passwd
         fi

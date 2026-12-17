@@ -2,7 +2,20 @@
 set -e
 
 if [ "$1" = "remove" ]; then
+    echo "Отключение службы автосоздания снапшотов виртуальных машин..."
     systemctl --global disable snapshoter.service >/dev/null 2>&1 || true
+
+    echo "Удаление ярдыков запуска виртуальных машин..."
+    if [ -d /etc/skel/Desktop ]; then
+        while IFS=: read -r user _ uid _ _ home _; do
+            if [ "$uid" -ge 1000 ] && [ "$user" != "nobody" ] && [ -d "$home/Desktop" ]; then
+                for src in /etc/skel/Desktop/*.desktop; do
+                    [ -e "$src" ] || continue
+                    rm -f "$home/Desktop/$(basename "$src")"
+                done
+            fi
+        done < /etc/passwd
+    fi
 fi
 
 exit 0

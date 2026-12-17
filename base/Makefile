@@ -18,8 +18,12 @@ deb:
 	$(eval GIT_REV  := $(shell git rev-list --count HEAD 2>/dev/null || echo 0))
 	$(eval PKG_VER  := $(BASE_VER).$(GIT_REV))
 
+
+	@mkdir -p $(BUILD_PATH)/usr/lib/tmpfiles.d
+	@cp ksm.conf $(BUILD_PATH)/usr/lib/tmpfiles.d
+
 	@mkdir -p $(BUILD_PATH)/etc/skel
-	@cp -r Desktop $(BUILD_PATH)/etc/skel
+	@cp -rp Desktop $(BUILD_PATH)/etc/skel
 
 	@mkdir -p $(BUILD_PATH)/etc/skel/.config/systemd/user/
 	@cp vm@.service $(BUILD_PATH)/etc/skel/.config/systemd/user/
