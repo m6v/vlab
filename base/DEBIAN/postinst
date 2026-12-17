@@ -60,6 +60,15 @@ case "$1" in
         qemu-img create -f raw $SKEL_POOL/usb.img 1G
         mkfs.vfat -F 32  $SKEL_POOL/usb.img
 
+        echo "Копирование скелета в домашние каталоги существующих несистемных пользователей..."
+        if [ -d /etc/skel ]; then
+            while IFS=: read -r user _ uid gid _ home _; do
+                if [ "$uid" -ge 1000 ] && [ "$user" != "nobody" ] && [ -d "$home" ]; then
+                    tar -C /etc/skel -cf - . | tar -C "$home" --skip-old-files --owner="$uid" --group="$gid" -xf -
+                fi
+            done < /etc/passwd
+        fi
+
         echo "Включение пользовательской службы создания снапшотов оверлейных дисков..."
         systemctl --global enable snapshoter.service >/dev/null
 
