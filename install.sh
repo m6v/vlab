@@ -7,4 +7,8 @@ dpkg-deb -f ./vlab-full*.deb Depends | tr ',' '\n' | sed -E 's/^[[:space:]]+//; 
 # Установка стороннего ПО
 tar -xzf 3rdparty/noVNC-*.tar.gz -C /usr/share
 ln -s /usr/share/noVNC-1.7.0 /usr/share/novnc
-tar -xzf 3rdparty/websockets-*.tar.gz -C /usr/local/lib/python3.7/dist-packages/ --strip-components=2 --wildcards "*/src/websockets"
+
+# Определить первый из путей к каталогам c библиотеками Python3
+sitepackages=$(python3 -c "import site; print(site.getsitepackages()[0])")
+# Распаковать архив с websockets по найденному пути
+tar -xzf websockets-*.tar.gz -C $sitepackages --strip-components=2 --wildcards "*/src/websockets"
