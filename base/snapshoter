@@ -1,34 +1,38 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -eu
 
 IMG_DIR="$HOME/.local/share/qemu/images"
-SNAP_NAME="auto_$(date +%Y-%m-%d)"
-KEEP_DAYS=14
+# Технический лимит 64К снапшотов, но уже после 10-20
+# начинаются существенные просадки производительности
+KEEP_COUNT=5
+# Минимальный интервал между автоснапшотами в секундах
+MIN_INTERVAL=86400 
 
 [[ -d "$IMG_DIR" ]] || exit 0
 
 shopt -s nullglob
-IMAGES=("$IMG_DIR"/*.qcow2)
-[[ ${#IMAGES[@]} -eq 0 ]] && exit 0
+for img in "$IMG_DIR"/*.qcow2; do
+    qemu-img info "$img" >/dev/null 2>&1 || continue
 
-for img in "${IMAGES[@]}"; do
-    # Проверяем, не заблокирован ли файл запущенным QEMU
-    if ! qemu-img info "$img" >/dev/null 2>&1; then
-        echo "Пропуск $img: диск заблокирован запущенным QEMU" >&2
-        continue
+    MTIME=$(stat -c %Y "$img")
+    SNAP_NAME="auto_${MTIME}"
+
+    # Получение существующих авто-снапшотыов, отсортированных по возрастанию timestamp
+    SNAPS=$(qemu-img snapshot -l "$img" | awk '/^ *[0-9]+ +auto_[0-9]+ / {print $2}' | sort -t_ -k2,2n)
+
+    # Проверка времени последнего снапшота
+    LAST_SNAP=$(printf '%s\n' "$SNAPS" | tail -n 1)
+    if [[ -n "$LAST_SNAP" ]]; then
+        LAST_TS=${LAST_SNAP#auto_}
+        # Пропуск, если файл не менялся (MTIME <= LAST_TS) или прошло меньше MIN_INTERVAL
+        (( MTIME - LAST_TS < MIN_INTERVAL )) && continue
     fi
 
-    # Если снапшот за сегодня уже есть — переходим к следующему диску
-    if qemu-img snapshot -l "$img" | awk '{print $2}' | grep -qx "$SNAP_NAME"; then
-        continue
-    fi
-
-    # Создаем внутренний снапшот
+    # Создание снапшота и возвращение файлу исходного mtime
     qemu-img snapshot -c "$SNAP_NAME" "$img"
+    touch -d "@$MTIME" "$img"
 
-    # Ротация: оставляем только последние KEEP_DAYS снапшотов
-    OLD_SNAPS=$(qemu-img snapshot -l "$img" | awk '/auto_[0-9]{4}-[0-9]{2}-[0-9]{2}/ {print $2}' | sort | head -n -"$KEEP_DAYS")
-    for old in $OLD_SNAPS; do
-        qemu-img snapshot -d "$old" "$img"
-    done
+    # Удаление самых старых снапшотов сверх лимита KEEP_COUNT
+    printf '%s\n' "$SNAPS" "$SNAP_NAME" | head -n -"$KEEP_COUNT" | xargs -r -n1 -I{} qemu-img snapshot -d {} "$img"
 done
+
