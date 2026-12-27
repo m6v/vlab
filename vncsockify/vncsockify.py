@@ -18,12 +18,14 @@ except ModuleNotFoundError:
     from websockets import serve as ws_serve
     LEGACY_WS = True
 
+
 class CapitalizeFormatter(logging.Formatter):
     def format(self, record):
         original = record.getMessage()
         record.msg = original[:1].upper() + original[1:]
         record.args = ()
         return super().format(record)
+
 
 handler = logging.StreamHandler()
 handler.setFormatter(CapitalizeFormatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
@@ -65,9 +67,9 @@ def load_qemu_configs(configs_dir: str) -> VncMap:
     vms: VncMap = {}
     for conf in sorted(base_dir.glob("*.conf")):
         lines = [
-            l.strip().rstrip("\\")
-            for l in conf.read_text(encoding="utf-8").splitlines()
-            if not l.lstrip().startswith("#")
+            line.strip().rstrip("\\")
+            for line in conf.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#")
         ]
         match = VNC_RE.search(" ".join(lines))
         if match:
