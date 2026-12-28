@@ -3,13 +3,13 @@ Description=QEMU Virtual Machine %i
 After=network.target
 
 [Service]
-Type=forking
-PIDFile=%t/qemu/%i.pid
+Type=oneshot
+RemainAfterExit=yes
 RuntimeDirectory=qemu
 RuntimeDirectoryPreserve=yes
 
 ExecStart=/usr/local/bin/vmctl run %i
-ExecStop=/usr/local/bin/vmctl systen_powerdown %i
+ExecStop=/usr/local/bin/vmctl system_powerdown %i
 
 TimeoutStopSec=90
 KillMode=mixed

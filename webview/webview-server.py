@@ -61,9 +61,9 @@ def load_qemu_configs(configs_dir: Path) -> VncMap:
     vms: VncMap = {}
     for conf in sorted(configs_dir.glob("*.conf")):
         lines = [
-            l.strip().rstrip("\\")
-            for l in conf.read_text(encoding="utf-8").splitlines()
-            if not l.lstrip().startswith("#")
+            line.strip().rstrip("\\")
+            for line in conf.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#")
         ]
         match = VNC_RE.search(" ".join(lines))
         if match:

@@ -21,14 +21,14 @@ def parse_args():
     """Настройка и парсинг аргументов командной строки"""
     parser = argparse.ArgumentParser(description="NTP-сервер для УТК-СЗИ")
     parser.add_argument(
-        "--addr", 
-        default="10.10.0.253:123", 
+        "--addr",
+        default="10.10.0.253:123",
         help="Адрес и порт для прослушивания в формате IP:PORT (по умолчанию: 10.10.0.253:123)"
     )
     parser.add_argument(
-        "--offset", 
-        type=float, 
-        required=True, 
+        "--offset",
+        type=float,
+        required=True,
         help="Смещение времени относительно хоста в секундах (например, -216268800)"
     )
     return parser.parse_args()
