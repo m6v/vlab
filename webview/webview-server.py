@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import html
 import json
 import logging
 import mimetypes
 from pathlib import Path
+import pwd
 import re
 import socket
 import subprocess
@@ -12,7 +14,7 @@ import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from string import Template
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 VM_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]+(?:@[a-zA-Z0-9_.-]+)?$")
@@ -142,8 +144,10 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
             self.send_payload(HTTPStatus.OK, status, "text/plain; charset=utf-8", no_cache=True)
         elif route == "/control":
             action = params.get("action", [""])[0].strip()
-            keys = params.get("keys", [""])[0].strip()
-            self.handle_control(action, vm_name, keys)
+            arg = params.get("arg", params.get("keys", [""]))[0].strip()
+            self.handle_control(action, vm_name, arg)
+        elif route == "/api/usb":
+            self.handle_api_usb(vm_name)
         elif route == "/favicon.ico":
             self.handle_favicon(vm_name)
         elif route.startswith("/novnc/"):
@@ -178,8 +182,8 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
         )
         self.send_payload(HTTPStatus.OK, rendered.encode("utf-8"), "text/html; charset=utf-8")
 
-    def handle_control(self, action: str, vm_name: str, keys: str = "") -> None:
-        """Передает команду управления (run, stop, resume, sendkey и др.) в утилиту vmctl."""
+    def handle_control(self, action: str, vm_name: str, arg: str = "") -> None:
+        """Передает команду управления (run, stop, sendkey, usb-attach и др.) в утилиту vmctl."""
         if not action or not vm_name:
             self.send_error(HTTPStatus.BAD_REQUEST, "Parameters 'action' and 'vm' are required")
             return
@@ -187,7 +191,7 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, f"VM '{vm_name}' not found")
             return
 
-        cmd = [VMCTL_BIN, action, keys, vm_name] if keys else [VMCTL_BIN, action, vm_name]
+        cmd = [VMCTL_BIN, action, arg, vm_name] if arg else [VMCTL_BIN, action, vm_name]
         logging.info("API: Executing %s", cmd)
         subprocess.Popen(
             cmd,
@@ -196,6 +200,18 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
             start_new_session=True,
         )
         self.send_payload(HTTPStatus.OK, b"OK", "text/plain; charset=utf-8", no_cache=True)
+
+    def handle_api_usb(self) -> None:
+        """Возвращает список доступных USB-образов в пуле рабочего места."""
+        pool: Path = self.server.usb_pool
+        files: List[str] = []
+        if pool.is_dir():
+            files = sorted(
+                p.name for p in pool.iterdir()
+                if p.is_file() and p.suffix.lower() in (".img", ".iso", ".qcow2", ".raw")
+            )
+        payload = json.dumps({"images": files}).encode("utf-8")
+        self.send_payload(HTTPStatus.OK, payload, "application/json; charset=utf-8", no_cache=True)
 
     def handle_favicon(self, vm_name: str) -> None:
         short_name, _, _ = vm_name.partition("@")
@@ -219,6 +235,81 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
         }).encode("utf-8")
         self.send_payload(HTTPStatus.OK, payload, "application/json; charset=utf-8", no_cache=True)
 
+    def resolve_vm_context(self, vm_name: str) -> Tuple[str, Optional[Path]]:
+        """Находит HMP-сокет ВМ в /tmp/qemu/<user>/ и путь к USER_POOL этого пользователя."""
+        if not vm_name:
+            return "", None
+
+        base_name, sep, user = vm_name.partition("@")
+        sock_file: Optional[Path] = None
+
+        if sep and user:
+            for candidate in (Path(f"/tmp/qemu/{user}/{vm_name}.sock"), Path(f"/tmp/qemu/{user}/{base_name}.sock")):
+                if candidate.exists():
+                    sock_file = candidate
+                    break
+        else:
+            matches = list(Path("/tmp/qemu").glob(f"*/{vm_name}.sock"))
+            if matches:
+                sock_file = matches[0]
+                user = sock_file.parent.name
+
+        pool: Optional[Path] = None
+        if user:
+            try:
+                home_dir = pwd.getpwnam(user).pw_dir
+                pool = Path(f"{home_dir}/.local/share/qemu/images")
+            except KeyError:
+                pass
+
+        return (str(sock_file) if sock_file else ""), pool
+
+    def get_attached_ids(self, sock_path: str) -> str:
+        """Читает вывод 'info block' напрямую из HMP-сокета ВМ."""
+        if not sock_path:
+            return ""
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(0.5)
+                s.connect(sock_path)
+                s.sendall(b"info block\n")
+                chunks = []
+                while True:
+                    try:
+                        data = s.recv(4096)
+                        if not data:
+                            break
+                        chunks.append(data)
+                        if b"(qemu)" in data and len(chunks) > 1:
+                            break
+                    except socket.timeout:
+                        break
+                return b"".join(chunks).decode("utf-8", errors="ignore")
+        except Exception as e:
+            logging.warning("HMP socket read failed (%s): %s", sock_path, e)
+            return ""
+
+    def handle_api_usb(self, vm_name: str = "") -> None:
+        """Возвращает список образов из $HOME/.local/share/qemu/images пользователя ВМ."""
+        sock_path, user_pool = self.resolve_vm_context(vm_name)
+        pool = user_pool or self.server.usb_pool
+        block_info = self.get_attached_ids(sock_path)
+        items = []
+
+        if pool and pool.is_dir():
+            for p in sorted(pool.iterdir()):
+                if p.is_file() and p.suffix.lower() in (".img", ".iso"):
+                    # Считаем MD5 точно от той же строки пути, что и $DISK_PATH в vmctl
+                    disk_path = f"{pool}/{p.name}"
+                    disk_id = "id" + hashlib.md5(disk_path.encode("utf-8")).hexdigest()[:8]
+                    items.append({
+                        "name": p.name,
+                        "attached": disk_id in block_info,
+                    })
+
+        payload = json.dumps({"images": items}).encode("utf-8")
+        self.send_payload(HTTPStatus.OK, payload, "application/json; charset=utf-8", no_cache=True)
+
 
 def main() -> None:
     default_webroot = Path(__file__).resolve().parent
@@ -229,6 +320,7 @@ def main() -> None:
     parser.add_argument("--config-dir", default="/srv/qemu/config")
     parser.add_argument("--webroot", default=str(default_webroot))
     parser.add_argument("--novncroot", default="/usr/share/novnc")
+    parser.add_argument("--usb-pool", default="/srv/qemu/images")
     args = parser.parse_args()
 
     vms = load_qemu_configs(Path(args.config_dir))
@@ -246,6 +338,7 @@ def main() -> None:
     server.proxy_port = args.proxy_port
     server.webroot = Path(args.webroot).resolve()
     server.novncroot = Path(args.novncroot).resolve()
+    server.usb_pool = Path(args.usb_pool).resolve()
 
     logging.info("Student Console Server started on http://%s:%s", addr[0], addr[1])
     try:

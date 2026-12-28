@@ -21,7 +21,7 @@ deb:
 	@cp -r DEBIAN $(BUILD_PATH)
 
 	@mkdir -p $(BUILD_PATH)$(TARGET_PATH)
-	@cp -a console.html panel.html panel.css key-pad.js webview-panel.conf $(SERVER_NAME).py $(PANEL_NAME).py $(BUILD_PATH)$(TARGET_PATH)
+	@cp -a console.html panel.html panel.css key-pad.js usb-menu.js webview-panel.conf $(SERVER_NAME).py $(PANEL_NAME).py $(BUILD_PATH)$(TARGET_PATH)
 
 	@mkdir -p $(BUILD_PATH)/etc/skel
 	@cp -a vm-panel.desktop $(BUILD_PATH)/etc/skel

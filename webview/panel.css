@@ -312,3 +312,122 @@ main.has-vm .placeholder { display: none; }
     margin: 4px 0;
     background: var(--border);
 }
+
+/* Модальное окно USB */
+#usb-dialog {
+    padding: 0;
+    min-width: 380px;
+    max-width: 520px;
+    background: var(--bg-main);
+    color: var(--text-main);
+    border: 1px solid var(--border);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+#usb-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.dlg-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.65rem 0.9rem;
+    border-bottom: 2px solid var(--accent);
+    font-weight: 600;
+}
+
+.dlg-header button {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+.dlg-body {
+    padding: 0.5rem;
+    max-height: 60vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.usb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.usb-row {
+    padding: 7px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.usb-row:hover {
+    background: var(--sidebar-hover);
+}
+
+.usb-row.attached {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.usb-row.selected {
+    background: var(--sidebar-active);
+    outline: 1px solid var(--accent);
+}
+
+.dlg-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0.6rem 0.9rem;
+    border-top: 1px solid var(--border);
+    background: var(--sidebar-bg);
+}
+
+.dlg-footer button {
+    padding: 5px 14px;
+    font-size: 0.85rem;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.btn-secondary {
+    background: var(--bg-main);
+    color: var(--text-main);
+    border: 1px solid var(--border);
+}
+
+.btn-secondary:hover {
+    background: var(--sidebar-hover);
+}
+
+.btn-primary {
+    background: var(--accent);
+    color: #fff;
+    border: 1px solid var(--accent);
+    font-weight: 500;
+}
+
+.btn-primary:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+body:not(:has(.vm-item.active.online)) .header-actions .header-btn {
+    opacity: 0.35;
+    pointer-events: none;
+}

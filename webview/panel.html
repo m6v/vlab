@@ -13,7 +13,16 @@
         <span>Панель управления виртуальными машинами QEMU/KVM</span>
 
         <div class="header-actions">
-            <button id="keys-toggle" class="header-btn" type="button" title="Мини-клавиатура ВМ" disabled>⌨</button>
+			<button id="usb-toggle" class="header-btn" type="button" title="USB-носители ВМ">
+				<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform: translateY(2px)">
+					<rect x="6" y="8" width="12" height="13" rx="2"/>
+					<path d="M9 8V3h6v5"/>
+					<line x1="10.5" y1="5.5" x2="10.5" y2="5.51"/>
+					<line x1="13.5" y1="5.5" x2="13.5" y2="5.51"/>
+				</svg>
+			</button>
+			</button>
+            <button id="keys-toggle" class="header-btn" type="button" title="Мини-клавиатура ВМ">⌨</button>
             <div id="mini-kbd"></div>
             <button id="stretch-toggle" class="header-btn" type="button" title="Растянуть экран ВМ на всю площадь">⛶</button>
         </div>
@@ -39,7 +48,21 @@
         <li data-action="quit"><span>⏹</span> Принудительно выключить</li>
     </menu>
 
+    <dialog id="usb-dialog">
+        <div class="dlg-header">
+            <span>USB-носители (<strong id="usb-dlg-vm"></strong>)</span>
+            <button id="usb-dlg-close" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="usb-dlg-list" class="dlg-body"></div>
+        <div class="dlg-footer">
+            <button id="usb-dlg-cancel" type="button" class="btn-secondary">Отмена</button>
+            <button id="usb-dlg-action" type="button" class="btn-primary" disabled>Подключить</button>
+        </div>
+    </dialog>
+
     <script src="/key-pad.js"></script>
+    <script src="/usb-menu.js"></script>
+
     <script>
         const WebPanel = {
             selectedVm: null,
@@ -61,6 +84,13 @@
                     document.getElementById('keys-toggle'),
                     document.getElementById('mini-kbd'),
                     (keys) => this.sendKeyToSelected(keys)
+                );
+
+                UsbMenu.init(
+                    document.getElementById('usb-toggle'),
+                    document.getElementById('usb-dialog'),
+                    () => this.selectedVm,
+                    this.resolveHost
                 );
 
                 await this.refreshNodes();
@@ -278,7 +308,6 @@
                             li.classList.add('active');
                             this.selectedVmKey = vmKey;
                             this.selectedVm = { host: node.host, consolePort: node.consolePort, vmName: vm.name };
-                            document.getElementById('keys-toggle').disabled = false;
 
                             document.getElementById('content').classList.add('has-vm');
                             const params = new URLSearchParams({ vm: vm.name });
@@ -301,7 +330,6 @@
                 if (this.selectedVmKey && !tree.querySelector(`[data-key="${CSS.escape(this.selectedVmKey)}"]`)) {
                     this.selectedVmKey = null;
                     this.selectedVm = null;
-                    document.getElementById('keys-toggle').disabled = true;
                     document.getElementById('content').classList.remove('has-vm');
                     document.getElementById('vnc-frame').removeAttribute('src');
                 }
