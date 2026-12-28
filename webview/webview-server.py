@@ -142,7 +142,8 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
             self.send_payload(HTTPStatus.OK, status, "text/plain; charset=utf-8", no_cache=True)
         elif route == "/control":
             action = params.get("action", [""])[0].strip()
-            self.handle_control(action, vm_name)
+            keys = params.get("keys", [""])[0].strip()
+            self.handle_control(action, vm_name, keys)
         elif route == "/favicon.ico":
             self.handle_favicon(vm_name)
         elif route.startswith("/novnc/"):
@@ -177,20 +178,19 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
         )
         self.send_payload(HTTPStatus.OK, rendered.encode("utf-8"), "text/html; charset=utf-8")
 
-    def handle_control(self, action: str, vm_name: str) -> None:
-        """Передает команду управления (run, stop, resume и др.) в утилиту vmctl."""
+    def handle_control(self, action: str, vm_name: str, keys: str = "") -> None:
+        """Передает команду управления (run, stop, resume, sendkey и др.) в утилиту vmctl."""
         if not action or not vm_name:
             self.send_error(HTTPStatus.BAD_REQUEST, "Parameters 'action' and 'vm' are required")
             return
-        # Проверка, что vm_name существует в конфигурации узла
         if vm_name not in self.server.vms:
             self.send_error(HTTPStatus.NOT_FOUND, f"VM '{vm_name}' not found")
             return
 
-        # Запуск vmctl в отдельной сессии без ожидания завершения, чтобы не блокировать HTTP-сервер
-        logging.info("API: Executing '%s' on VM '%s'", action, vm_name)
+        cmd = [VMCTL_BIN, action, keys, vm_name] if keys else [VMCTL_BIN, action, vm_name]
+        logging.info("API: Executing %s", cmd)
         subprocess.Popen(
-            [VMCTL_BIN, action, vm_name],
+            cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
