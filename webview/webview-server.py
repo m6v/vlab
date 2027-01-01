@@ -193,13 +193,42 @@ class VMConsoleHandler(BaseHTTPRequestHandler):
 
         cmd = [VMCTL_BIN, action, arg, vm_name] if arg else [VMCTL_BIN, action, vm_name]
         logging.info("API: Executing %s", cmd)
-        subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        self.send_payload(HTTPStatus.OK, b"OK", "text/plain; charset=utf-8", no_cache=True)
+        try:
+            result = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            logging.error("API: vmctl timeout (60s): %s", cmd)
+            self.send_payload(
+                HTTPStatus.GATEWAY_TIMEOUT, b"vmctl timeout (60s)",
+                "text/plain; charset=utf-8", no_cache=True
+            )
+            return
+        except OSError as e:
+            logging.error("API: failed to run %s: %s", cmd, e)
+            self.send_payload(
+                HTTPStatus.INTERNAL_SERVER_ERROR, str(e).encode("utf-8"),
+                "text/plain; charset=utf-8", no_cache=True
+            )
+            return
+
+        if result.returncode != 0:
+            message = (result.stderr or result.stdout or "").strip()
+            if not message:
+                message = "vmctl failed with exit code %d" % result.returncode
+            logging.warning("API: vmctl failed (rc=%d) %s: %s", result.returncode, cmd, message)
+            self.send_payload(
+                HTTPStatus.INTERNAL_SERVER_ERROR, message.encode("utf-8"),
+                "text/plain; charset=utf-8", no_cache=True
+            )
+            return
+
+        output = (result.stdout or "OK").encode("utf-8")
+        self.send_payload(HTTPStatus.OK, output, "text/plain; charset=utf-8", no_cache=True)
 
     def handle_api_usb(self) -> None:
         """Возвращает список доступных USB-образов в пуле рабочего места."""

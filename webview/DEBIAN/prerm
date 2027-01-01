@@ -5,17 +5,21 @@ SERVER_NAME=webview-server
 PANEL_NAME=webview-panel
 
 case "$1" in
-    purge|remove)
-        echo "Отключение службы $SERVER_NAME и $PANEL_NAME..."
-        systemctl stop $SERVER_NAME.service $PANEL_NAME.service
-        systemctl disable $SERVER_NAME.service $PANEL_NAME.service
+    remove|purge)
+        echo "Отключение служб $PANEL_NAME и $SERVER_NAME..."
+        systemctl stop $PANEL_NAME.service >/dev/null 2>&1 || true
+        systemctl disable $PANEL_NAME.service >/dev/null 2>&1 || true
+
+        # $SERVER_NAME — пользовательский сервис, снимаем глобальный enable
+        systemctl --global disable $SERVER_NAME.service >/dev/null 2>&1 || true
+        rm -f /etc/systemd/user/default.target.wants/$SERVER_NAME.service
         ;;
 
-    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear|deconfigure)
         ;;
 
     *)
-        echo "postrm вызван с неизвестным аргументом: \$1" >&2
+        echo "prerm вызван с неизвестным аргументом: $1" >&2
         exit 1
         ;;
 esac

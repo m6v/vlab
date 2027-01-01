@@ -1,6 +1,5 @@
 [Unit]
 Description=webview-server: Web Console Server & API Manager
-After=network.target
 
 [Service]
 Type=simple
@@ -15,4 +14,4 @@ SyslogIdentifier=webview-server
 SuccessExitStatus=143
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

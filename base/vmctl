@@ -3,27 +3,19 @@
 CONFIG_DIR="/srv/qemu/config"
 SELF_NAME=$(basename "${BASH_SOURCE[0]}")
 
-# Перенаправление stderr в logger
-exec 2> >(logger -t $SELF_NAME -p user.err)
+# Показываем stderr вызывающему и параллельно отправляем в logger
+exec 2> >(tee >(logger -t "$SELF_NAME" -p user.err) >&2)
 
-# Определение имени пользователя, сидящего за монитором (seat0)
-export SEAT_USER=$(loginctl show-session $(loginctl show-seat seat0 -p ActiveSession --value) -p Name --value)
-
-# Аварийный выход, если на seat0 нет активной сессии
-if [ -z "$SEAT_USER" ]; then
-    echo "Ошибка: Запуск прерван: на seat0 нет активной сессии" | tee /dev/stderr
-    exit 1
-fi
-
-# Переключение на пользователя, только в случае, если скрипт запущен не под ним (защита от бесконечной рекурсии)
-if [ "$(whoami)" != "$SEAT_USER" ]; then
-    export USER="$SEAT_USER"
-    export HOME=$(getent passwd "$USER" | cut -d ':' -f 6)
-    exec sudo -u "$USER" HOME="$HOME" USER="$USER" "$0" "$@"
-fi
-
-# Экспорт UID для подстановки в -pidfile
+# Контекст текущего пользователя: vmctl работает от того, кто его запустил
+CURRENT_UID=$(id -u)
+export USER="$(id -un)"
+export HOME="$(getent passwd "$CURRENT_UID" | cut -d ':' -f 6)"
+[ -z "$HOME" ] && HOME="/home/$USER"
 export UID
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$CURRENT_UID" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$CURRENT_UID"
+fi
 
 ACTION="$1"
 # Синонимы команд
@@ -40,6 +32,13 @@ if [ "$ACTION" = "help" ]; then
     exit 0
 fi
 
+# Защита от запуска от root: ВМ должны принадлежать обычному пользователю
+if [ "$CURRENT_UID" -eq 0 ]; then
+    echo "Ошибка: vmctl должен запускаться от пользователя ВМ, а не от root." >&2
+    echo "Из-под root используйте: runuser -u <пользователь> -- $SELF_NAME $ACTION ..." >&2
+    exit 1
+fi
+
 # Вывод имен запущенных виртуальных машин
 if [ "$ACTION" = "list" ]; then
     {
@@ -49,7 +48,7 @@ if [ "$ACTION" = "list" ]; then
             vm_name=$(basename "$file" .conf)
             safe_name=${vm_name//./\\.}
 
-            if pgrep -f "qemu-system.*-name[= ]+(guest=)?${safe_name}([ ,]|$)" >/dev/null; then
+            if pgrep -u "$CURRENT_UID" -f "qemu-system-x86_64.*-name[= ]+(guest=)?${safe_name}([ ,]|$)" >/dev/null; then
                 echo -e "$vm_name \033[32mrunning\033[0m"
             else
                 echo -e "$vm_name \033[31mstopped\033[0m"
@@ -61,76 +60,154 @@ fi
 
 # Проверка наличия по крайней мере еще одного аргумента (имени виртуальной машины)
 if [ -z "$2" ]; then
-    echo "Ошибка: Не указано имя виртуальной машины." | tee /dev/stderr
-    echo "Использование: $SELF_NAME <info|run|stop|resume|reset|powerdown|quit|kill> <имя_машины>[@IP-адрес] | $SELF_NAME list | $SELF_NAME help [command]"
-    echo "Синтаксис команд управления см. на https://www.qemu.org/docs/master/system/monitor.html"
+    echo "Ошибка: Не указано имя виртуальной машины." >&2
+    echo "Использование: $SELF_NAME <info|run|stop|resume|reset|powerdown|quit|kill> <имя_машины>[@IP-адрес] | $SELF_NAME list | $SELF_NAME help [command]" >&2
+    echo "Синтаксис команд управления см. на https://www.qemu.org/docs/master/system/monitor.html" >&2
     exit 1
 fi
 
-# Последний аргумент всегда имя виртуальной машины с опциональным адресом после символа @, например, arm@192.168.1.1
+# Последний аргумент — имя виртуальной машины (опционально с адресом после @ для tcp-монитора)
 TARGET="${@:$#}"
 export VM_NAME="${TARGET%%@*}"
 VM_HOST="${TARGET#*@}"
 [[ "$VM_HOST" == "$TARGET" || -z "$VM_HOST" ]] && VM_HOST="127.0.0.1"
 
-# Пул с образами виртуальных машин, USB-дисков и т.п.
+case "$VM_NAME" in
+    *[!a-zA-Z0-9_.-]* | "")
+        echo "Ошибка: Некорректное имя виртуальной машины '$VM_NAME'." >&2
+        exit 1
+        ;;
+esac
+
 USER_POOL="$HOME/.local/share/qemu/images"
 
 # Проверка наличия файла конфигурации
 CONF_FILE="${CONFIG_DIR}/${VM_NAME}.conf"
 if [ ! -f "$CONF_FILE" ]; then
-    echo "Ошибка: Файл конфигурации для '${VM_NAME}' не найден." | tee /dev/stderr
+    echo "Ошибка: Файл конфигурации для '${VM_NAME}' не найден." >&2
     exit 1
 fi
 
 # Подготовка аргументов для qemu-system на основе конфигурационного файла
-VM_PARMS=$(envsubst '$USER,$UID,$HOME,$VM_NAME' < "$CONF_FILE")
+if ! VM_PARMS=$(envsubst '$USER,$UID,$HOME,$VM_NAME' < "$CONF_FILE"); then
+    echo "Ошибка: Не удалось обработать конфигурацию '${CONF_FILE}' (envsubst)." >&2
+    exit 1
+fi
 
 # Определение адреса VNC по номеру дисплея относительно базы 5900
-VNC_DISPLAY=$(echo "$VM_PARMS" | grep -Po '(?<=-vnc)\s+[^:\s]*:\K[0-9]+' || echo 0)
+VNC_DISPLAY=$(echo "$VM_PARMS" | grep -Po '(?<=-vnc)\s+[^:\s]*:\K[0-9]+' | head -n 1)
+[ -z "$VNC_DISPLAY" ] && VNC_DISPLAY=0
 VNC_PORT=$(( VNC_DISPLAY < 5900 ? 5900 + VNC_DISPLAY : VNC_DISPLAY ))
 VNC_ADDR="$VM_HOST:$VNC_PORT"
 
 # Поиск подстроки -spice и определение адреса и порта SPICE
+SPICE_PORT=""
+SPICE_ADDR_IP=""
+SPICE_ADDR=""
 if [[ "$VM_PARMS" =~ -spice[[:space:]]+([^[:space:]]+) ]]; then
     IFS=',' read -ra spice_opts <<< "${BASH_REMATCH[1]}"
     for opt in "${spice_opts[@]}"; do
         [[ "$opt" == addr=* ]] && SPICE_ADDR_IP="${opt#*=}"
         [[ "$opt" == port=* ]] && SPICE_PORT="${opt#*=}"
     done
-    SPICE_ADDR="${SPICE_ADDR_IP}:${SPICE_PORT}"
+    [ -z "$SPICE_ADDR_IP" ] && SPICE_ADDR_IP="127.0.0.1"
+    [ -n "$SPICE_PORT" ] && SPICE_ADDR="${SPICE_ADDR_IP}:${SPICE_PORT}"
 fi
 
 # Определение управляющего сокета
-VM_MONITOR=$(printf '%s\n' "$VM_PARMS" | grep -oP -- '-monitor[= ]+\K[^,[:space:]]*')
+VM_MONITOR=$(printf '%s\n' "$VM_PARMS" | grep -oP -- '-monitor[= ]+\K[^,[:space:]]*' | head -n 1)
 if [[ "$VM_MONITOR" =~ "unix:" ]]; then
     VM_SOCK_FILE=$(echo "$VM_MONITOR" | cut -d: -f2)
     VM_SOCK_DIR=$(dirname "$VM_SOCK_FILE")
     # Создание каталога для управляющего сокета
-    mkdir -p "$VM_SOCK_DIR"
-    chmod 700 "$VM_SOCK_DIR"
+    if ! mkdir -p "$VM_SOCK_DIR"; then
+        echo "Ошибка: Не удалось создать каталог сокета '$VM_SOCK_DIR'." >&2
+        exit 1
+    fi
+    chmod 700 "$VM_SOCK_DIR" 2>/dev/null || true
     VM_SOCK=UNIX-CONNECT:"$VM_SOCK_FILE"
 elif [[ "$VM_MONITOR" =~ "tcp:" ]]; then
     VM_SOCK_PORT=$(echo "$VM_MONITOR" | cut -d: -f3)
     VM_SOCK=TCP:"$VM_HOST":"$VM_SOCK_PORT"
 else
-    echo "Ошибка: Управляющий сокет для '${VM_NAME}' не найден." | tee /dev/stderr
+    echo "Ошибка: Управляющий сокет для '${VM_NAME}' не найден." >&2
     exit 1
 fi
 
-if [ "$ACTION" = "run" ]; then
-    if ! pgrep -f "qemu-system-x86_64.*-name ${VM_NAME}\b" > /dev/null; then
-        # Создание каталога для pid-файла и запуск VM_NAME, если не запущена
-        mkdir -p /run/user/$UID/qemu
-        eval "qemu-system-x86_64 $(echo "$VM_PARMS" | paste -sd ' ' -)"
-        sleep 1
-    else
-        # Возобновление работы VM_NAME, если запущена (на случай, если стоит на паузе)
-        echo "cont" | socat - "$VM_SOCK" | grep -Ev "^\(qemu\)|^QEMU"
+# Единый regex для поиска процесса текущего пользователя по имени ВМ
+SAFE_VM_NAME=${VM_NAME//./\\.}
+PGREP_PATTERN="qemu-system-x86_64.*-name[= ]+(guest=)?${SAFE_VM_NAME}([ ,]|$)"
+
+# Выполнение HMP-команды с таймаутом и проверкой ответа QEMU.
+# Код возврата определяется по socat и тексту ошибки HMP, а не по grep.
+hmp_command() {
+    local cmd="$1"
+    local out cleaned rc
+
+    out=$(printf '%s\n' "$cmd" | timeout 15 socat -T 10 - "$VM_SOCK" 2>&1)
+    rc=$?
+
+    if [ "$rc" -ne 0 ]; then
+        echo "Ошибка: сбой соединения с монитором при команде '$cmd' (rc=$rc)." >&2
+        [ -n "$out" ] && printf '%s\n' "$out" >&2
+        return 1
     fi
 
-    # Запуск десктопного клиента spice, если адрес spice задан и скрипт запущен не из службы
-    if [ "$SPICE_ADDR" != ":" ] && [ -z "$INVOCATION_ID" ]; then
+    # Убираем CR и префиксы баннера/prompt, но не теряем полезные строки
+    cleaned=$(printf '%s\n' "$out" | sed -e 's/\r$//' -e 's/^QEMU .* monitor.*$//' -e 's/^(qemu) //' -e 's/^(qemu)$//')
+    printf '%s\n' "$cleaned" | grep -v '^[[:space:]]*$' || true
+
+    if printf '%s\n' "$cleaned" | grep -qiE '^(Error|Unknown command)|Duplicate (device )?ID|is in use([[:space:]]|$)'; then
+        echo "Ошибка: QEMU отклонил HMP-команду '$cmd'." >&2
+        return 1
+    fi
+
+    return 0
+}
+
+# Проверка пути USB-образа на символы, ломающие разбор HMP
+check_disk_path() {
+    if [[ "$1" == *" "* || "$1" == *","* || \
+          "$1" == *'"'* || "$1" == *"'"* || \
+          "$1" == *$'\n'* || "$1" == *$'\t'* ]]; then
+        echo "Ошибка: Путь к образу содержит пробелы, табуляцию, запятую или кавычки: $1" >&2
+        return 1
+    fi
+    return 0
+}
+
+if [ "$ACTION" = "run" ]; then
+    if ! pgrep -u "$CURRENT_UID" -f "$PGREP_PATTERN" >/dev/null; then
+        # Создание каталога для pid-файла и запуск VM_NAME, если не запущена
+        if ! mkdir -p "/run/user/$CURRENT_UID/qemu"; then
+            echo "Ошибка: Не удалось создать каталог /run/user/$CURRENT_UID/qemu." >&2
+            exit 1
+        fi
+        if ! eval "qemu-system-x86_64 $(printf '%s\n' "$VM_PARMS" | paste -sd ' ' -)"; then
+            echo "Ошибка: QEMU вернул ошибку при запуске '${VM_NAME}'." >&2
+            exit 1
+        fi
+
+        # Проверяем, что процесс действительно появился и живёт
+        started=0
+        for _ in 1 2 3 4 5; do
+            if pgrep -u "$CURRENT_UID" -f "$PGREP_PATTERN" >/dev/null; then
+                started=1
+                break
+            fi
+            sleep 1
+        done
+        if [ "$started" -ne 1 ]; then
+            echo "Ошибка: Процесс QEMU для '${VM_NAME}' не найден после запуска." >&2
+            exit 1
+        fi
+    else
+        # Возобновление работы VM_NAME, если запущена (на случай, если стоит на паузе)
+        hmp_command "cont" || exit 1
+    fi
+
+    # Запуск десктопного клиента spice, если адрес spice задан, есть DISPLAY и скрипт запущен не из службы
+    if [ -n "$SPICE_PORT" ] && [ -n "${DISPLAY:-}" ] && [ -z "${INVOCATION_ID:-}" ] && command -v remote-viewer >/dev/null; then
         remote-viewer --hotkeys="release-cursor=shift+f12" "spice://$SPICE_ADDR" >/dev/null 2>&1 &
     fi
 
@@ -143,9 +220,13 @@ case "$ACTION" in
         "${EDITOR:-nano}" "$CONF_FILE"
         ;;
     kill)
-        # Принудительное завершение процесса, если quit не помогла
-        kill $(pgrep -f "qemu-system-x86_64.*-name ${VM_NAME}\b") 2>/dev/null
-        exit $?
+        # Остановка процесса через SIGTERM с проверкой результата
+        PIDS=$(pgrep -u "$CURRENT_UID" -f "$PGREP_PATTERN")
+        if [ -z "$PIDS" ]; then
+            echo "Ошибка: Запущенный процесс ВМ '${VM_NAME}' не найден." >&2
+            exit 1
+        fi
+        kill $PIDS
         ;;
     autorun)
         # Включение автозапуска виртуальной машины
@@ -156,47 +237,68 @@ case "$ACTION" in
         systemctl --user disable "vm@${VM_NAME}.service"
         ;;
     usb-attach)
+        if [ $# -lt 3 ]; then
+            echo "Ошибка: Не указан образ USB-носителя или имя виртуальной машины." >&2
+            echo "Использование: $SELF_NAME usb-attach <путь_к_файлу.img> <имя_машины>" >&2
+            exit 1
+        fi
         DISK_NAME="$2"
         # Если полный путь не задан, используем образ в пользовательском пуле
         [ "$(dirname "$DISK_NAME")" = "." ] && DISK_PATH="${USER_POOL}/${DISK_NAME}" || DISK_PATH="$DISK_NAME"
 
         if [ ! -f "$DISK_PATH" ]; then
-            echo "Ошибка: Образ USB-носителя не задан или не найден." | tee /dev/stderr
-            echo "Использование: $SELF_NAME usb-attach <путь_к_файлу.img> <имя_машины>"
+            echo "Ошибка: Образ USB-носителя не найден: ${DISK_PATH}" >&2
             exit 1
         fi
-        DISK_ID=id$(echo -n "$DISK_PATH" | md5sum | cut -c 1-8)
-        # Регистрация USB-носителя на хосте
-        echo "drive_add 0 if=none,id=${DISK_ID},file=${DISK_PATH},format=raw" | socat - "$VM_SOCK"  # >/dev/null
-        sleep 1
-        # Подключение USB-носителя к шине usb3.0
-        echo "device_add usb-storage,drive=${DISK_ID},id=${DISK_ID},bus=usb3.0" | socat - "$VM_SOCK"  # >/dev/null
+        check_disk_path "$DISK_PATH" || exit 1
+
+        DISK_ID=id$(printf '%s' "$DISK_PATH" | md5sum | cut -c 1-8)
+        hmp_command "drive_add 0 if=none,id=${DISK_ID},file=${DISK_PATH},format=raw" || exit 1
+
+        if ! hmp_command "device_add usb-storage,drive=${DISK_ID},id=${DISK_ID},bus=usb3.0"; then
+            # Откатываем drive_add, чтобы не оставлять битый backend и не мешать следующему attach
+            hmp_command "drive_del ${DISK_ID}" >/dev/null 2>&1 || true
+            exit 1
+        fi
         echo "USB-носитель успешно подключен."
         ;;
 
     usb-detach)
+        if [ $# -lt 3 ]; then
+            echo "Ошибка: Не указан образ USB-носителя или имя виртуальной машины." >&2
+            echo "Использование: $SELF_NAME usb-detach <путь_к_файлу.img> <имя_машины>" >&2
+            exit 1
+        fi
         DISK_NAME="$2"
         # Если полный путь не задан, используем образ в пользовательском пуле
         [ "$(dirname "$DISK_NAME")" = "." ] && DISK_PATH="${USER_POOL}/${DISK_NAME}" || DISK_PATH="$DISK_NAME"
+        # Файл может быть уже удалён с диска: ID всё равно вычисляется одинаково
+        check_disk_path "$DISK_PATH" || exit 1
 
-        if [ ! -f "$DISK_PATH" ]; then
-            echo "Ошибка: Образ USB-носителя не задан или не найден." | tee /dev/stderr
-            echo "Использование: $SELF_NAME usb-detach <путь_к_файлу.img> <имя_машины>"
+        DISK_ID=id$(echo -n "$DISK_PATH" | md5sum | cut -c 1-8)
+        hmp_command "device_del ${DISK_ID}" || exit 1
+
+        # Гость отпускает устройство не мгновенно: повторяем drive_del при "is in use"
+        detached=0
+        for attempt in 1 2 3 4 5; do
+            sleep 1
+            if [ "$attempt" -lt 5 ]; then
+                hmp_command "drive_del ${DISK_ID}" >/dev/null 2>&1 && { detached=1; break; }
+            else
+                hmp_command "drive_del ${DISK_ID}" && { detached=1; break; }
+            fi
+        done
+
+        if [ "$detached" -ne 1 ]; then
+            echo "Ошибка: Не удалось отключить образ '${DISK_PATH}' (backend ${DISK_ID} занят)." >&2
             exit 1
         fi
-        DISK_ID=id$(echo -n "$DISK_PATH" | md5sum | cut -c 1-8)
-        # Отключение USB-носителя от шины usb3.0
-        echo "device_del ${DISK_ID}" | socat - "$VM_SOCK"
-        sleep 1
-        # Анулирование регистрация USB-носителя на хосте
-        echo "drive_del ${DISK_ID}" | socat - "$VM_SOCK"
-        exit 0
+        echo "USB-носитель успешно отключен."
         ;;
 
     *)
         # Аргументы со второго по предпоследний (первый это $ACTION, последний - $VM_NAME, который в команде не используется)
-        # по синтаксису должны соответствовать протоколу HMP (Human Monitor Interface) [https://www.qemu.org/docs/master/system/monitor.html]
         EXTRA_ARGS="${@:2:$#-2}"
-        echo "$ACTION $EXTRA_ARGS" | socat - "$VM_SOCK" | grep -Ev "^\(qemu\)|^QEMU"
+        hmp_command "$ACTION $EXTRA_ARGS"
         ;;
 esac
