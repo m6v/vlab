@@ -18,12 +18,12 @@
 webview-server.py 0.0.0.0:8081 --proxy-port=8080 --config-dir=/srv/qemu/config --novncroot=/usr/share/novnc/
 ```
 
+Проверка после запуска
+```
+systemctl --user status webview-server.service webview-panel.service --no-pager
+curl -s http://127.0.0.1:8000/api/nodes; echo
+curl -s http://127.0.0.1:8081/api/vms; echo
+```
+
 После старта интерфейс управления и отображения экранов доступен в браузере по адресу:
-`http://<IP_СЕРВЕРА>:8081/?vm=ИМЯ_МАШИНЫ`
-
-## Интеграция с Systemd
-
-При установке через `make deb` компоненты регистрируются в systemd следующим образом:
-- `webview-server.service` — пользовательский сервис (`/usr/lib/systemd/user/`), включается глобально для всех пользователей и стартует при входе пользователя в систему. Управление виртуальными машинами выполняется от имени этого пользователя через `vmctl`.
-- `webview-panel.service` — системный сервис, стартует при загрузке системы.
-- `vncsockify.service` — системный сервис (пакет `vlab-vncsockify`), проксирует VNC в WebSocket.
+`http://127.0.0.1:8081/?vm=<ИМЯ_МАШИНЫ>`

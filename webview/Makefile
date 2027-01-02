@@ -1,7 +1,6 @@
 SERVER_NAME = webview-server
 PANEL_NAME = webview-panel
 TARGET_PATH = /srv/qemu
-SYSTEMD_PATH = /etc/systemd/system
 USER_SYSTEMD_PATH = /usr/lib/systemd/user
 PIXMAPS_PATH = /usr/share/pixmaps
 
@@ -30,11 +29,8 @@ deb:
 	@mkdir -p $(BUILD_PATH)$(PIXMAPS_PATH)
 	@cp -a virt-manager.png $(BUILD_PATH)$(PIXMAPS_PATH)
 
-	@mkdir -p $(BUILD_PATH)$(SYSTEMD_PATH)
-	@cp $(PANEL_NAME).service $(BUILD_PATH)$(SYSTEMD_PATH)
-
 	@mkdir -p $(BUILD_PATH)$(USER_SYSTEMD_PATH)
-	@cp $(SERVER_NAME).service $(BUILD_PATH)$(USER_SYSTEMD_PATH)
+	@cp $(SERVER_NAME).service $(PANEL_NAME).service $(BUILD_PATH)$(USER_SYSTEMD_PATH)
 
 	@echo "Сборка deb-пакета..."
 	@dpkg-deb --build --root-owner-group $(BUILD_PATH) $(PKG_NAME)_$(PKG_VER)_$(PKG_ARCH).deb

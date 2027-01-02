@@ -6,26 +6,14 @@ PANEL_NAME=webview-panel
 
 case "$1" in
     configure)
-        echo "Настройка служб $SERVER_NAME (user) и $PANEL_NAME (system)..."
+        echo "Настройка пользовательских служб $SERVER_NAME и $PANEL_NAME..."
 
-        # Остановка и очистка старого system-экземпляра webview-server (при обновлении)
-        systemctl stop $SERVER_NAME.service >/dev/null 2>&1 || true
-        systemctl disable $SERVER_NAME.service >/dev/null 2>&1 || true
-        rm -f /etc/systemd/system/multi-user.target.wants/$SERVER_NAME.service
+        # Службы — пользовательские: глобальный enable для всех пользователей
+        systemctl --global enable $SERVER_NAME.service $PANEL_NAME.service
 
-        systemctl daemon-reload
-
-        # Панель остается системным сервисом
-        systemctl enable $PANEL_NAME.service
-        systemctl restart $PANEL_NAME.service
-
-        # webview-server — пользовательский сервис: глобальный enable для всех пользователей
-        systemctl --global enable $SERVER_NAME.service
-
-        echo "Служба $SERVER_NAME переведена в пользовательский режим."
-        echo "В текущей пользовательской сессии выполните при необходимости:"
+        echo "В текущей пользовательской сессии выполните"
         echo "  systemctl --user daemon-reload"
-        echo "  systemctl --user restart $SERVER_NAME.service"
+        echo "  systemctl --user restart $SERVER_NAME.service $PANEL_NAME.service"
         ;;
 
     abort-upgrade|abort-remove|abort-deconfigure)

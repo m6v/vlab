@@ -1,6 +1,5 @@
 [Unit]
 Description=Instructor's Web Panel
-After=network.target
 
 [Service]
 Type=simple
@@ -14,4 +13,4 @@ SyslogIdentifier=webview-panel
 SuccessExitStatus=143
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

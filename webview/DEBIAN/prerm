@@ -6,13 +6,8 @@ PANEL_NAME=webview-panel
 
 case "$1" in
     remove|purge)
-        echo "Отключение служб $PANEL_NAME и $SERVER_NAME..."
-        systemctl stop $PANEL_NAME.service >/dev/null 2>&1 || true
-        systemctl disable $PANEL_NAME.service >/dev/null 2>&1 || true
-
-        # $SERVER_NAME — пользовательский сервис, снимаем глобальный enable
-        systemctl --global disable $SERVER_NAME.service >/dev/null 2>&1 || true
-        rm -f /etc/systemd/user/default.target.wants/$SERVER_NAME.service
+        echo "Отключение пользовательских служб $SERVER_NAME и $PANEL_NAME..."
+        systemctl --global disable $SERVER_NAME.service $PANEL_NAME.service >/dev/null 2>&1 || true
         ;;
 
     upgrade|failed-upgrade|abort-install|abort-upgrade|disappear|deconfigure)
